@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -18,11 +18,12 @@ import {
   UserRound,
   X,
 } from "lucide-react";
+import { decideTicketAction, getDemoDecision, type DemoRisk, type TicketId, type TicketAction } from "./demo-decisions";
+import { readPersistedState, writePersistedState } from "./demo-persistence";
 
 type TicketStatus = "Needs review" | "In progress" | "Resolved";
-type Risk = "Low" | "Medium" | "High";
 type Ticket = {
-  id: string;
+  id: TicketId;
   initials: string;
   name: string;
   subject: string;
@@ -30,7 +31,6 @@ type Ticket = {
   time: string;
   category: string;
   status: TicketStatus;
-  risk: Risk;
   color: string;
 };
 type TicketContext = {
@@ -42,9 +42,19 @@ type TicketContext = {
   fulfillment: string;
   policy: string;
   policyNote: string;
-  suggestion: string;
   draft: string;
 };
+type PersistedDemoState = { tickets: Ticket[]; drafts: Record<TicketId, string> };
+type ActivityEntry = {
+  id: string;
+  action: TicketAction;
+  from: TicketStatus;
+  to: TicketStatus;
+  timestamp: string;
+};
+type DemoState = PersistedDemoState & { history: Record<TicketId, ActivityEntry[]> };
+const demoStorageKey = "support-ticket-resolver-demo-v1";
+const ticketIds: TicketId[] = ["TK-2048", "TK-2047", "TK-2046", "TK-2045", "TK-2044", "TK-2043"];
 
 const initialTickets: Ticket[] = [
   {
@@ -57,7 +67,6 @@ const initialTickets: Ticket[] = [
     time: "12 min ago",
     category: "Delivery",
     status: "Needs review",
-    risk: "Low",
     color: "lavender",
   },
   {
@@ -70,7 +79,6 @@ const initialTickets: Ticket[] = [
     time: "38 min ago",
     category: "Refund",
     status: "Needs review",
-    risk: "High",
     color: "peach",
   },
   {
@@ -83,7 +91,6 @@ const initialTickets: Ticket[] = [
     time: "1 hr ago",
     category: "Order issue",
     status: "In progress",
-    risk: "Medium",
     color: "mint",
   },
   {
@@ -96,7 +103,6 @@ const initialTickets: Ticket[] = [
     time: "2 hrs ago",
     category: "Order change",
     status: "Needs review",
-    risk: "Medium",
     color: "blue",
   },
   {
@@ -109,7 +115,6 @@ const initialTickets: Ticket[] = [
     time: "3 hrs ago",
     category: "Product",
     status: "Resolved",
-    risk: "Low",
     color: "yellow",
   },
   {
@@ -122,7 +127,6 @@ const initialTickets: Ticket[] = [
     time: "Yesterday",
     category: "Billing",
     status: "Needs review",
-    risk: "High",
     color: "pink",
   },
 ];
@@ -138,8 +142,6 @@ const ticketContext: Record<string, TicketContext> = {
     policy: "Delivery not received",
     policyNote:
       "Ask the customer to check nearby safe places. If the parcel is still missing after 24 hours, route to the delivery team. Do not promise a replacement before carrier review.",
-    suggestion:
-      "Check the delivery details and share the next steps with the customer. This routine case may be suitable for a standard response.",
     draft:
       "Hi Jordan, I’m sorry your package hasn’t turned up. Sometimes carriers mark a parcel delivered a little early. Could you check with anyone at home and nearby safe places? If it’s still missing after 24 hours, reply here and we’ll look into it with the carrier.",
   },
@@ -153,8 +155,6 @@ const ticketContext: Record<string, TicketContext> = {
     policy: "Returns and warranty",
     policyNote:
       "Standard returns are accepted within 30 days. Faults reported outside this window require warranty eligibility review. Do not promise a refund or replacement until the purchase and warranty are checked.",
-    suggestion:
-      "This request is outside the standard return window and reports a product fault. Route to a specialist to review warranty options before making a commitment.",
     draft:
       "Hi Avery, I’m sorry the headphones have stopped working. I can see this order is outside our standard return window, so I can’t promise a refund yet. I’ll ask our team to review the purchase and warranty options and follow up with the available next steps.",
   },
@@ -168,8 +168,6 @@ const ticketContext: Record<string, TicketContext> = {
     policy: "Incorrect item received",
     policyNote:
       "Verify the shipped item and available stock before arranging an exchange. A return label may be offered after the item is confirmed.",
-    suggestion:
-      "The reported size differs from the order. Verify the item and stock before offering an exchange; avoid confirming delivery timing until checked.",
     draft:
       "Hi Riley, I’m sorry you received the wrong size. I’ll verify the item sent and check whether a medium is available. Once confirmed, I can share the exchange options and expected timing.",
   },
@@ -183,8 +181,6 @@ const ticketContext: Record<string, TicketContext> = {
     policy: "Address changes",
     policyNote:
       "An address can only be changed before carrier collection. Verify fulfillment status first; never expose or edit payment details as part of an address change.",
-    suggestion:
-      "The carrier has not collected the parcel yet. Verify the fulfillment status before advising whether an address change can be made.",
     draft:
       "Hi Morgan, thanks for letting us know. The latest order update shows a shipping label has been created. I’ll verify whether the parcel has been handed to the carrier; address changes are only possible before collection. I’ll let you know what options are available.",
   },
@@ -198,8 +194,6 @@ const ticketContext: Record<string, TicketContext> = {
     policy: "Packaging damage",
     policyNote:
       "If the product is undamaged, acknowledge the report and ask whether the customer needs further help. Replacement decisions require evidence of product damage.",
-    suggestion:
-      "Acknowledge the packaging concern and confirm the product is okay. No replacement is indicated unless the item itself is damaged.",
     draft:
       "Hi Taylor, thanks for letting us know about the packaging. I’m glad the product appears to be okay. If you notice any damage to the item itself or need further help, reply here and we’ll take a closer look.",
   },
@@ -213,12 +207,44 @@ const ticketContext: Record<string, TicketContext> = {
     policy: "Duplicate charges",
     policyNote:
       "Compare order records with payment authorization and settlement status. Pending authorizations may disappear automatically. Never confirm a refund until a duplicate settled charge is verified.",
-    suggestion:
-      "Billing discrepancies need payment review. Ask a specialist to verify whether both entries settled before discussing a refund.",
     draft:
       "Hi Sam, I understand why two entries for one order would be concerning. One may be a temporary authorization, but we’ll need to verify the payment status before confirming that. I’ve flagged this for our billing team to review.",
   },
 };
+
+function createInitialDemoState(): DemoState {
+  return {
+    tickets: initialTickets.map((ticket) => ({ ...ticket })),
+    drafts: Object.fromEntries(
+      ticketIds.map((id) => [id, ticketContext[id].draft]),
+    ) as Record<TicketId, string>,
+    history: Object.fromEntries(ticketIds.map((id) => [id, []])) as unknown as Record<TicketId, ActivityEntry[]>,
+  };
+}
+
+function loadDemoState(): DemoState {
+  const initial = createInitialDemoState();
+  const restored = readPersistedState(localStorage, demoStorageKey, initial, (parsed): parsed is DemoState => {
+    if (!parsed || typeof parsed !== "object") return false;
+    const value = parsed as Partial<PersistedDemoState>;
+    if (!Array.isArray(value.tickets) || !value.drafts || typeof value.drafts !== "object") return false;
+    const ticketsAreValid = value.tickets.length === ticketIds.length && value.tickets.every(
+      (ticket) => ticket && ticketIds.includes(ticket.id) &&
+        ["Needs review", "In progress", "Resolved"].includes(ticket.status),
+    );
+    const draftsAreValid = ticketIds.every((id) => typeof value.drafts?.[id] === "string");
+    if (!ticketsAreValid || !draftsAreValid) return false;
+    const oldOrNew = value as Partial<DemoState>;
+    return ticketIds.every((id) => Array.isArray(oldOrNew.history?.[id] ?? []));
+  });
+  return {
+    ...restored,
+    history: Object.fromEntries(ticketIds.map((id) => [
+      id,
+      Array.isArray(restored.history?.[id]) ? restored.history[id] : [],
+    ])) as Record<TicketId, ActivityEntry[]>,
+  };
+}
 
 const filters = [
   "All tickets",
@@ -231,18 +257,49 @@ const riskFilters = ["All risks", "Low", "Medium", "High"] as const;
 type RiskFilter = (typeof riskFilters)[number];
 
 function App() {
-  const [tickets, setTickets] = useState(initialTickets);
+  const [demoState, setDemoState] = useState(loadDemoState);
+  const { tickets, drafts } = demoState;
+  const [actionFeedback, setActionFeedback] = useState("");
   const [filter, setFilter] = useState<Filter>("All tickets");
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("All risks");
   const [riskMenuOpen, setRiskMenuOpen] = useState(false);
   const [selected, setSelected] = useState("TK-2048");
   const [query, setQuery] = useState("");
   const [showDetail, setShowDetail] = useState(false);
-  const [drafts, setDrafts] = useState(() =>
-    Object.fromEntries(
-      Object.entries(ticketContext).map(([id, context]) => [id, context.draft]),
-    ),
-  );
+  const [noticeVisible, setNoticeVisible] = useState(true);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const resetButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelResetRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    try {
+      if (!writePersistedState(localStorage, demoStorageKey, demoState)) throw new Error("Storage unavailable");
+    } catch {
+      setActionFeedback("Browser storage is unavailable; changes may not survive refresh.");
+    }
+  }, [demoState]);
+  useEffect(() => {
+    if (!resetConfirmOpen) return;
+    cancelResetRef.current?.focus();
+    function handleDialogKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setResetConfirmOpen(false);
+      } else if (event.key === "Tab") {
+        const buttons = document.querySelectorAll<HTMLButtonElement>(".confirm-dialog button");
+        if (event.shiftKey && document.activeElement === buttons[0]) {
+          event.preventDefault();
+          buttons[buttons.length - 1]?.focus();
+        } else if (!event.shiftKey && document.activeElement === buttons[buttons.length - 1]) {
+          event.preventDefault();
+          buttons[0]?.focus();
+        }
+      }
+    }
+    document.addEventListener("keydown", handleDialogKey);
+    return () => {
+      document.removeEventListener("keydown", handleDialogKey);
+      resetButtonRef.current?.focus();
+    };
+  }, [resetConfirmOpen]);
   const todayLabel = new Intl.DateTimeFormat(undefined, {
     weekday: "long",
     month: "long",
@@ -256,7 +313,7 @@ function App() {
       tickets.filter(
         (ticket) =>
           (filter === "All tickets" || ticket.status === filter) &&
-          (riskFilter === "All risks" || ticket.risk === riskFilter) &&
+          (riskFilter === "All risks" || getDemoDecision(ticket.id).risk === riskFilter) &&
           `${ticket.name} ${ticket.subject} ${ticket.id}`
             .toLowerCase()
             .includes(query.toLowerCase()),
@@ -264,17 +321,44 @@ function App() {
     [tickets, filter, riskFilter, query],
   );
   const active = visible.find((ticket) => ticket.id === selected) ?? visible[0];
+  const activeDecision = active ? getDemoDecision(active.id) : undefined;
   const count = (status: TicketStatus) =>
     tickets.filter((ticket) => ticket.status === status).length;
-  const riskCount = (risk: Risk) =>
-    tickets.filter((ticket) => ticket.risk === risk).length;
+  const riskCount = (risk: DemoRisk) =>
+    tickets.filter((ticket) => getDemoDecision(ticket.id).risk === risk).length;
 
-  function updateSelected(status: TicketStatus) {
-    setTickets((current) =>
-      current.map((ticket) =>
-        ticket.id === active?.id ? { ...ticket, status } : ticket,
+  function performAction(action: TicketAction) {
+    if (!active) return;
+    const result = decideTicketAction(active.id, action);
+    if (!result.accepted) {
+      setActionFeedback(result.reason);
+      return;
+    }
+    const nextStatus = result.status ?? active.status;
+    setDemoState((current) => ({
+      ...current,
+      tickets: current.tickets.map((ticket) =>
+        ticket.id === active.id ? { ...ticket, status: nextStatus } : ticket,
       ),
-    );
+      history: {
+        ...current.history,
+        [active.id]: [...current.history[active.id], {
+          id: `${Date.now()}-${current.history[active.id].length}`,
+          action,
+          from: active.status,
+          to: nextStatus,
+          timestamp: new Date().toISOString(),
+        }],
+      },
+    }));
+    setActionFeedback(action === "resolve" ? "Ticket resolved in this demo." : action === "escalate" ? "Ticket escalated for review in this demo." : "Ticket left unchanged.");
+  }
+
+  function resetDemo() {
+    setDemoState(createInitialDemoState());
+    setSelected("TK-2048");
+    setResetConfirmOpen(false);
+    setActionFeedback("Demo data restored.");
   }
 
   return (
@@ -334,20 +418,25 @@ function App() {
                 Here’s what needs your attention today.
               </p>
             </div>
-            <button className="outline-button">
-              <Clock3 size={15} /> Activity
-            </button>
+            <div className="heading-actions">
+              <button ref={resetButtonRef} className="outline-button" onClick={() => setResetConfirmOpen(true)}>
+                Reset demo data
+              </button>
+              <button className="outline-button">
+                <Clock3 size={15} /> Activity
+              </button>
+            </div>
           </div>
-          <div className="safety-banner">
+          {noticeVisible && <div className="safety-banner">
             <ShieldCheck size={16} />
             <span>
               Demo environment — synthetic data only. No messages are sent and
               no actions are executed.
             </span>
-            <button aria-label="Dismiss notice">
+            <button aria-label="Dismiss demo notice" onClick={() => setNoticeVisible(false)}>
               <X size={15} />
             </button>
-          </div>
+          </div>}
 
           <div className="sample-outcomes-heading">
             <span>Sample outcomes</span>
@@ -452,7 +541,7 @@ function App() {
                         <span className="risk-option-count">
                           {item === "All risks"
                             ? tickets.length
-                            : riskCount(item as Risk)}
+                            : riskCount(item as DemoRisk)}
                         </span>
                         {riskFilter === item && <Check size={13} />}
                       </button>
@@ -494,7 +583,7 @@ function App() {
                     aria-label="Search tickets"
                   />
                 </label>
-                <button className="sort-button" aria-label="Sort tickets">
+                <button className="sort-button" aria-label="Sort tickets by most recent" title="Sorted by most recent" disabled>
                   <ArrowDownUp size={16} />
                 </button>
               </div>
@@ -533,19 +622,20 @@ function App() {
                       )}
                       {ticket.status}
                     </span>
-                    <span className={`risk-label ${ticket.risk.toLowerCase()}`}>
+                    <span className={`risk-label ${getDemoDecision(ticket.id).risk.toLowerCase()}`}>
                       <span className="risk-dot" />
-                      {ticket.risk} risk
+                      {getDemoDecision(ticket.id).risk} risk
                     </span>
                   </span>
                   <ArrowRight className="row-arrow" size={16} />
                 </button>
               ))}
               {visible.length === 0 && (
-                <div className="empty-state">
+                <div className="empty-state" role="status">
                   <Search size={22} />
                   <strong>No tickets found</strong>
                   <span>Try another search or status filter.</span>
+                  <button className="text-button" onClick={() => { setQuery(""); setFilter("All tickets"); setRiskFilter("All risks"); }}>Clear filters</button>
                 </div>
               )}
             </div>
@@ -589,9 +679,9 @@ function App() {
               <span>
                 {active.id} · {active.category}
               </span>
-              <span className={`risk-label ${active.risk.toLowerCase()}`}>
+              <span className={`risk-label ${activeDecision?.risk.toLowerCase()}`}>
                 <span className="risk-dot" />
-                {active.risk} risk
+                {activeDecision?.risk} risk
               </span>
             </div>
             <h2>{active.subject}</h2>
@@ -663,26 +753,19 @@ function App() {
                   <small>Deterministic demo suggestion</small>
                 </span>
               </div>
-              <p>{ticketContext[active.id].suggestion}</p>
+              <p>{activeDecision?.suggestion}</p>
+              <div className="decision-risk-explanation">
+                <strong>{activeDecision?.risk} risk · Why this rating</strong>
+                <p>{activeDecision?.riskExplanation}</p>
+              </div>
               <div className="confidence">
                 <span>Demo confidence · illustrative</span>
-                <strong>
-                  {active.risk === "Low"
-                    ? "92%"
-                    : active.risk === "Medium"
-                      ? "74%"
-                      : "48%"}
-                </strong>
+                <strong>{activeDecision?.confidence}%</strong>
               </div>
               <div className="confidence-track">
                 <span
                   style={{
-                    width:
-                      active.risk === "Low"
-                        ? "92%"
-                        : active.risk === "Medium"
-                          ? "74%"
-                          : "48%",
+                    width: `${activeDecision?.confidence ?? 0}%`,
                   }}
                 />
               </div>
@@ -694,9 +777,9 @@ function App() {
               <textarea
                 value={drafts[active.id]}
                 onChange={(event) =>
-                  setDrafts((current) => ({
+                  setDemoState((current) => ({
                     ...current,
-                    [active.id]: event.target.value,
+                    drafts: { ...current.drafts, [active.id]: event.target.value },
                   }))
                 }
                 aria-label={`Edit draft reply for ${active.id}`}
@@ -712,32 +795,56 @@ function App() {
                 </small>
               </span>
             </div>
+            <section id="ticket-activity-history" className="ticket-history" aria-label={`Activity history for ${active.id}`}>
+              <div className="section-label">ACTIVITY HISTORY</div>
+              {demoState.history[active.id].length === 0 ? (
+                <p>No decisions recorded yet.</p>
+              ) : (
+                <ol>
+                  {[...demoState.history[active.id]].reverse().map((entry) => (
+                    <li key={entry.id}>
+                      <strong>{entry.action === "resolve" ? "Resolved" : entry.action === "escalate" ? "Escalated for review" : "Left unchanged"}</strong>
+                      <span>{entry.from} → {entry.to}</span>
+                      <time dateTime={entry.timestamp}>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(entry.timestamp))}</time>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
           </div>
           <div className="detail-actions">
             <button
-              className="secondary-action"
-              onClick={() => updateSelected("In progress")}
+              className="primary-action"
+              disabled={!activeDecision?.canResolve}
+              onClick={() => performAction("resolve")}
             >
-              Keep in progress
+              Resolve ticket <ArrowRight size={15} />
             </button>
             <button
-              className="primary-action"
-              onClick={() =>
-                updateSelected(
-                  active.risk === "Low" ? "Resolved" : "Needs review",
-                )
-              }
+              className="secondary-action"
+              onClick={() => performAction("escalate")}
             >
-              {active.risk === "Low" ? "Mark resolved" : "Send for review"}{" "}
-              <ArrowRight size={15} />
+              Escalate for review
             </button>
+            <button className="unchanged-action" onClick={() => performAction("leave-unchanged")}>Leave unchanged</button>
             <small>
-              {active.risk === "Low"
-                ? "Demo status only"
-                : "Review required for this risk level"}
+              {activeDecision?.canResolve ? "Routine case · demo status only" : "Policy review required before resolution"}
             </small>
+            {actionFeedback && <small role="status">{actionFeedback}</small>}
           </div>
         </aside>
+      )}
+      {resetConfirmOpen && (
+        <div className="dialog-backdrop">
+          <section className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="reset-dialog-title" aria-describedby="reset-dialog-description">
+            <h2 id="reset-dialog-title">Restore demo data?</h2>
+            <p id="reset-dialog-description">This clears saved demo changes and activity history, then restores the original sample tickets.</p>
+            <div className="confirm-dialog-actions">
+              <button ref={cancelResetRef} className="secondary-action" onClick={() => setResetConfirmOpen(false)}>Cancel</button>
+              <button className="primary-action" onClick={resetDemo}>Restore demo data</button>
+            </div>
+          </section>
+        </div>
       )}
     </div>
   );
