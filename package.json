@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "npm --workspace apps/web run dev",
     "build": "npm --workspace apps/web run build",
+    "test": "npm --workspace apps/web run test",
     "preview": "npm --workspace apps/web run preview"
   },
   "workspaces": ["apps/web"]

@@ -870,6 +870,26 @@ button {
   color: #71717d;
   margin: 11px 0;
 }
+
+.decision-risk-explanation {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid #e8e4f0;
+  border-radius: 10px;
+  background: #faf9fc;
+}
+
+.decision-risk-explanation strong {
+  color: #51466b;
+  font-size: 11px;
+}
+
+.decision-risk-explanation p {
+  margin: 5px 0 0;
+  color: #696579;
+  font-size: 11px;
+  line-height: 1.55;
+}
 .confidence {
   display: flex;
   justify-content: space-between;
@@ -921,6 +941,10 @@ button {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
+.heading-actions {
+  display: flex;
+  gap: 8px;
+}
 .detail-actions button {
   height: 33px;
   border-radius: 6px;
@@ -941,12 +965,62 @@ button {
   background: #7059df;
   color: white;
 }
+.primary-action:disabled {
+  cursor: not-allowed;
+  border-color: #c9c4d5;
+  background: #c9c4d5;
+}
+.unchanged-action {
+  grid-column: 1 / -1;
+  min-height: 30px;
+  border: 1px solid #e9e9ed;
+  border-radius: 6px;
+  background: #fff;
+  color: #696b75;
+  font-size: 9px;
+  font-weight: 600;
+}
 .detail-actions small {
   grid-column: 1/-1;
   text-align: center;
   font-size: 8px;
   color: #a1a2ab;
 }
+.ticket-history {
+  padding: 14px 18px 18px;
+  border-top: 1px solid #ededf0;
+}
+.ticket-history > p {
+  margin: 9px 0 0;
+  color: #969a9b;
+  font-size: 10px;
+}
+.ticket-history ol {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0 0 0 10px;
+  border-left: 1px solid #ded9eb;
+}
+.ticket-history li {
+  display: grid;
+  gap: 3px;
+  position: relative;
+  margin: 0 0 12px;
+  color: #74717f;
+  font-size: 10px;
+}
+.ticket-history li::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #826de0;
+}
+.ticket-history li strong { color: #51466b; }
+.ticket-history li time { color: #9995a3; font-size: 9px; }
 
 @media (max-width: 1180px) {
   .detail-panel {
@@ -1284,6 +1358,106 @@ button {
 }
 .risk-option svg {
   color: #7059df;
+}
+
+/* Visible keyboard focus and comfortable touch targets. */
+:where(button, input, textarea, [tabindex]):focus-visible {
+  outline: 3px solid #6b55d5;
+  outline-offset: 3px;
+  position: relative;
+  z-index: 1;
+}
+
+.text-button {
+  border: 0;
+  background: transparent;
+  color: #6551c5;
+  text-decoration: underline;
+  padding: 8px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: #17152580;
+}
+
+.confirm-dialog {
+  width: min(100%, 420px);
+  padding: 22px;
+  border: 1px solid #e8e6ef;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 20px 60px #17152535;
+}
+
+.confirm-dialog h2 {
+  margin: 0;
+  color: #292a33;
+  font: 700 18px Manrope, sans-serif;
+}
+
+.confirm-dialog p {
+  margin: 10px 0 20px;
+  color: #686a74;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+}
+
+.confirm-dialog-actions button {
+  min-height: 40px;
+  padding: 0 13px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+button {
+  touch-action: manipulation;
+}
+
+@media (max-width: 700px) {
+  .outline-button {
+    font-size: 10px;
+    min-height: 38px;
+    white-space: nowrap;
+  }
+
+  .heading-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .rail-button,
+  .profile-mini {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .detail-actions button {
+    min-height: 44px;
+    font-size: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
 .risk-option-dot {
   width: 7px;
